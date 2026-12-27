@@ -1,0 +1,41 @@
+name: Sync verified plugin mirror
+
+on:
+  push:
+    branches: [main]
+    paths: [scripts/make_plan.py, scripts/sync.py, .github/workflows/sync.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lx-plugin-mirror
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'carlito12345/lx-music-plugins'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Sync the original package bytes
+        shell: bash
+        run: |
+          seed=$(mktemp -d "$RUNNER_TEMP/mirror-plan.XXXXXX")
+          cp scripts/make_plan.py scripts/sync.py "$seed/"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 30 'https://raw.giteeusercontent.com/carlito12345/lx-music-plugins/raw/master/catalog-v1.json' \
+            --output "$seed/catalog-v1.json"
+          python3 -B "$seed/make_plan.py" "$seed/catalog-v1.json" "$seed/mirror-plan.json"
+          if git show-ref --verify --quiet refs/remotes/origin/mirror; then
+            git switch --detach refs/remotes/origin/mirror
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config core.compression 0
+          python3 -B "$seed/sync.py" "$seed/mirror-plan.json" "$seed/catalog-v1.json"
